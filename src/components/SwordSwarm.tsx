@@ -19,34 +19,43 @@ const swordVert = /* glsl */ `
   attribute vec3 aBlade;
   attribute vec3 aGuard;
   attribute float aGlow;
+  attribute float aSeed;
   varying float vPart;
   varying float vV;
   varying float vEdge;
   varying vec3 vBlade;
   varying vec3 vGuard;
   varying float vGlow;
+  varying float vSeed;
   void main() {
-    vPart = aPart; vV = aV; vEdge = aEdge; vBlade = aBlade; vGuard = aGuard; vGlow = aGlow;
+    vPart = aPart; vV = aV; vEdge = aEdge; vBlade = aBlade; vGuard = aGuard; vGlow = aGlow; vSeed = aSeed;
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
 
 const swordFrag = /* glsl */ `
+  uniform float uTime;
   varying float vPart;
   varying float vV;
   varying float vEdge;
   varying vec3 vBlade;
   varying vec3 vGuard;
   varying float vGlow;
+  varying float vSeed;
   void main() {
     vec3 col;
     if (vPart < 0.5) {
-      col = vBlade * (0.55 + 0.55 * vEdge + 0.35 * vV);
-      col = mix(col, vec3(0.92, 0.98, 1.0), smoothstep(0.82, 1.0, vV) * 0.5);
+      // Flowing Qi wave racing from hilt to sword tip
+      float qiWave = 0.5 + 0.5 * sin(vV * 12.0 - uTime * 8.0 + vSeed);
+      float spineCore = pow(max(vEdge, 1e-4), 2.4);
+      col = vBlade * (0.52 + 0.62 * vEdge + 0.38 * vV + 0.28 * qiWave);
+      // White-hot spirit fuller & razor tip flare
+      col += vec3(0.85, 0.96, 1.0) * (spineCore * 0.28 + smoothstep(0.76, 1.0, vV) * 0.72);
     } else if (vPart < 1.5) {
-      col = vGuard * 1.35;
+      float glint = 0.85 + 0.35 * sin(uTime * 4.5 + vSeed * 2.0);
+      col = vGuard * 1.42 * glint + vec3(1.0, 0.95, 0.8) * 0.18;
     } else {
-      col = vGuard * 0.78;
+      col = vGuard * 0.82;
     }
     gl_FragColor = vec4(col * vGlow, 1.0);
   }
@@ -54,23 +63,29 @@ const swordFrag = /* glsl */ `
 
 const trailVert = /* glsl */ `
   attribute vec3 aTrail;
+  attribute float aSeed;
   varying vec2 vUv;
   varying vec3 vTrail;
+  varying float vSeed;
   void main() {
-    vUv = uv; vTrail = aTrail;
+    vUv = uv; vTrail = aTrail; vSeed = aSeed;
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   }
 `;
 
 const trailFrag = /* glsl */ `
+  uniform float uTime;
   varying vec2 vUv;
   varying vec3 vTrail;
+  varying float vSeed;
   void main() {
-    float along = pow(max(vUv.y, 1e-4), 1.6);
+    float along = pow(max(vUv.y, 1e-4), 1.45);
     float edge = max(1.0 - abs(vUv.x - 0.5) * 2.0, 1e-4);
-    float across = pow(edge, 2.2);
-    float core = pow(edge, 10.0) * 0.8;
-    vec3 col = vTrail * along * (across + core);
+    // Flowing spirit-flame plasma shimmer along the trail
+    float flame = 0.78 + 0.22 * sin(vUv.y * 16.0 + uTime * 15.0 + vSeed * 3.0);
+    float across = pow(edge, 2.1) * flame;
+    float hotCore = pow(edge, 11.0) * 1.05;
+    vec3 col = vTrail * along * across + mix(vTrail, vec3(1.0), 0.65) * along * hotCore;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -187,13 +202,17 @@ export function SwordSwarm() {
 
   const metas = useMemo(buildMetas, []);
 
-  const { swordGeo, trailGeo, swordMat, trailMat, bladeAttr, guardAttr, glowAttr, trailAttr } = useMemo(() => {
+  const { swordGeo, trailGeo, swordMat, trailMat, bladeAttr, guardAttr, glowAttr, trailAttr, timeUni } = useMemo(() => {
     const swordGeo = createJianGeometry();
     const trailGeo = createTrailGeometry();
     const bladeAttr = new THREE.InstancedBufferAttribute(new Float32Array(COUNT * 3), 3);
     const guardAttr = new THREE.InstancedBufferAttribute(new Float32Array(COUNT * 3), 3);
     const glowAttr = new THREE.InstancedBufferAttribute(new Float32Array(COUNT).fill(1), 1);
     const trailAttr = new THREE.InstancedBufferAttribute(new Float32Array(COUNT * 3), 3);
+    const seedArr = new Float32Array(COUNT);
+    for (let i = 0; i < COUNT; i++) seedArr[i] = metas[i].phase;
+    const seedAttr = new THREE.InstancedBufferAttribute(seedArr, 1);
+
     bladeAttr.setUsage(THREE.DynamicDrawUsage);
     guardAttr.setUsage(THREE.DynamicDrawUsage);
     glowAttr.setUsage(THREE.DynamicDrawUsage);
@@ -209,19 +228,27 @@ export function SwordSwarm() {
     swordGeo.setAttribute('aBlade', bladeAttr);
     swordGeo.setAttribute('aGuard', guardAttr);
     swordGeo.setAttribute('aGlow', glowAttr);
+    swordGeo.setAttribute('aSeed', seedAttr);
     trailGeo.setAttribute('aTrail', trailAttr);
+    trailGeo.setAttribute('aSeed', seedAttr);
 
-    const swordMat = new THREE.ShaderMaterial({ vertexShader: swordVert, fragmentShader: swordFrag });
+    const timeUni = { value: 0 };
+    const swordMat = new THREE.ShaderMaterial({
+      vertexShader: swordVert,
+      fragmentShader: swordFrag,
+      uniforms: { uTime: timeUni },
+    });
     const trailMat = new THREE.ShaderMaterial({
       vertexShader: trailVert,
       fragmentShader: trailFrag,
+      uniforms: { uTime: timeUni },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    return { swordGeo, trailGeo, swordMat, trailMat, bladeAttr, guardAttr, glowAttr, trailAttr };
-  }, []);
+    return { swordGeo, trailGeo, swordMat, trailMat, bladeAttr, guardAttr, glowAttr, trailAttr, timeUni };
+  }, [metas]);
 
   useEffect(
     () => () => {
@@ -259,6 +286,7 @@ export function SwordSwarm() {
       headVel: new THREE.Vector3(),
       anchor: new THREE.Vector3(),
       scaleSmooth: 1.0,
+      simTime: 0,
       mode: 'lotus' as Gesture,
       modeStart: 0,
       element: 'jade' as ElementType,
@@ -271,8 +299,11 @@ export function SwordSwarm() {
     if (!swords || !trails) return;
 
     const dt = Math.min(delta, 1 / 30);
-    const t = state.clock.elapsedTime;
-    const { gesture, element, targetPos, handTilt, formationScale, shockwaveAt } = useHandStore.getState();
+    const { gesture, element, targetPos, handTilt, formationScale, shockwaveAt } =
+      useHandStore.getState();
+    sim.simTime += dt;
+    const t = sim.simTime;
+    timeUni.value = state.clock.elapsedTime;
     const aspect = viewport.width / Math.max(viewport.height, 1);
 
     if (gesture !== sim.mode) {
@@ -528,12 +559,223 @@ export function SwordSwarm() {
         targetScale = m.ascScale * 1.05;
         wantTrail = m.ascTrail * 1.25;
         stiff = 12;
+      } else if (gesture === 'colossus') {
+        // 10. 巨剑天罚: 480 swords fuse into ONE colossal divine greatsword swung by hand tilt
+        if (i < 360) {
+          // Giant tapering blade
+          const u = i / 360; // 0..1 along blade length
+          const row = i % 9;
+          const across = (row / 8 - 0.5) * 2; // -1..1 across width
+          const taper = u < 0.78 ? 1.0 - u * 0.18 : Math.max(0.04, (1.0 - u) / 0.22);
+          const bx = across * 0.92 * taper * fScale;
+          const by = (-1.1 + u * 7.4) * fScale;
+          const bz = (1.0 - Math.abs(across)) * 0.24 * taper * fScale * (i % 2 === 0 ? 1 : -1);
+          _p.set(bx, by, bz).applyQuaternion(_tiltQ);
+          _target.copy(sim.anchor).add(_p);
+          _dir.set(0, 1, 0).applyQuaternion(_tiltQ).normalize();
+          const isCore = Math.abs(across) < 0.3;
+          _tint.copy(isCore ? _elAccent : _elPrimary);
+          targetScale = (0.95 + (1 - Math.abs(across)) * 0.35) * fScale;
+        } else if (i < 432) {
+          // Wide winged golden crossguard
+          const u = (i - 360) / 71; // 0..1 left to right
+          const side = u < 0.5 ? -1 : 1;
+          const span = (Math.abs(u - 0.5) * 2); // 0..1 outward
+          const gx = side * (0.4 + span * 2.55) * fScale;
+          const gy = (-1.28 + span * 0.55) * fScale;
+          const gz = ((i % 3) - 1) * 0.16 * fScale;
+          _p.set(gx, gy, gz).applyQuaternion(_tiltQ);
+          _target.copy(sim.anchor).add(_p);
+          _dir.set(side * 0.88, 0.46, 0).normalize().applyQuaternion(_tiltQ);
+          _tint.copy(_elAccent);
+          targetScale = 0.88 * fScale;
+        } else {
+          // Ornate divine hilt & pommel
+          const u = (i - 432) / 47; // 0..1 down grip
+          const ang = u * Math.PI * 8 + t * 3.0;
+          const rad = (u > 0.82 ? 0.42 : 0.22) * fScale;
+          const hx = Math.cos(ang) * rad;
+          const hy = (-1.45 - u * 2.35) * fScale;
+          const hz = Math.sin(ang) * rad;
+          _p.set(hx, hy, hz).applyQuaternion(_tiltQ);
+          _target.copy(sim.anchor).add(_p);
+          _dir.set(0, -1, 0).applyQuaternion(_tiltQ);
+          _tint.copy(_elAccent);
+          targetScale = 0.76 * fScale;
+        }
+        stiff = 17;
+        wantTrail = 1.35;
+      } else if (gesture === 'twindragon') {
+        // 11. 阴阳双龙: Two intertwining double-helix elemental dragons chasing the hand
+        const dragonId = i % 2;
+        const f = m.streamT * (HIST - 14);
+        const ia = Math.floor(f);
+        const fr = f - ia;
+        _a.fromArray(hist, ia * 3);
+        _b.fromArray(hist, (ia + 1) * 3);
+        _p.lerpVectors(_a, _b, fr);
+        _c.fromArray(hist, (ia + 4) * 3);
+        _tan.subVectors(_a, _c);
+        if (_tan.lengthSq() < 1e-6) _tan.set(1, 0, 0);
+        _tan.normalize();
+
+        _side1.crossVectors(_tan, _Z);
+        if (_side1.lengthSq() < 1e-4) _side1.set(0, 1, 0);
+        _side1.normalize();
+        _side2.crossVectors(_tan, _side1).normalize();
+
+        const helixPhase = m.streamT * 15.0 - t * 5.2 + dragonId * Math.PI;
+        const helixR = (0.55 + Math.sin(m.streamT * Math.PI) * 1.05) * fScale;
+        const jitterR = 0.16 * Math.sin(m.phase * 3 + t * 4);
+        const cxOff = Math.cos(helixPhase) * (helixR + jitterR);
+        const cyOff = Math.sin(helixPhase) * (helixR + jitterR);
+
+        _target
+          .copy(_p)
+          .addScaledVector(_side1, cxOff)
+          .addScaledVector(_side2, cyOff);
+
+        // Aim tangent along the helix coil
+        _dir
+          .copy(_tan)
+          .addScaledVector(_side1, -Math.sin(helixPhase) * 0.55)
+          .addScaledVector(_side2, Math.cos(helixPhase) * 0.55)
+          .normalize();
+        bank = Math.sin(helixPhase) * 0.85;
+        _tint.copy(dragonId === 0 ? _elPrimary : _elAccent);
+        targetScale = (0.88 - m.streamT * 0.28);
+        stiff = 17;
+        wantTrail = 1.6;
+      } else if (gesture === 'blackhole') {
+        // 12. 虚空黑洞: Relativistic tilted accretion disk + photon ring + polar astrophysical jets
+        _tiltEuler.set(0.58 + handTilt.pitch * 0.45, 0, -0.24 - handTilt.roll * 0.5, 'YXZ');
+        _qx.setFromEuler(_tiltEuler);
+
+        if (i < 60) {
+          // Twin polar relativistic jets shooting out north & south poles
+          const north = i % 2 === 0 ? 1 : -1;
+          const cyc = (m.ascOff + t * (1.5 + m.rand * 0.8)) % 1;
+          const jetH = (0.6 + cyc * 8.5) * north * fScale;
+          const jetR = (0.08 + cyc * 0.45) * fScale;
+          const spin = m.phase + t * 16.0 * north;
+          _p.set(Math.cos(spin) * jetR, jetH, Math.sin(spin) * jetR).applyQuaternion(_qx);
+          _target.copy(sim.anchor).add(_p);
+          _dir.set(0, north, 0).applyQuaternion(_qx).normalize();
+          _tint.copy(_elAccent);
+          targetScale = 0.78;
+          stiff = 18;
+          wantTrail = 2.5;
+        } else {
+          // Spiraling accretion disk & blinding inner photon ring
+          const isPhotonRing = i < 145;
+          const inward = isPhotonRing ? 0.05 * m.rand : (1.0 - ((m.ascOff + t * 0.22) % 1));
+          const diskR = (1.15 + Math.pow(inward, 1.35) * 5.8) * fScale;
+          const keplerSpeed = 7.5 / Math.pow(Math.max(diskR / fScale, 0.8), 1.15);
+          const ang = m.lon + t * keplerSpeed;
+          const thickness = (isPhotonRing ? 0.08 : 0.28 * inward) * Math.sin(m.phase * 5 + t * 3);
+          _p.set(Math.cos(ang) * diskR, thickness, Math.sin(ang) * diskR).applyQuaternion(_qx);
+          _target.copy(sim.anchor).add(_p);
+          // Point inward-tangent along spiral infall
+          _dir.set(-Math.sin(ang) - Math.cos(ang) * 0.28, 0, Math.cos(ang) - Math.sin(ang) * 0.28)
+            .normalize()
+            .applyQuaternion(_qx);
+          _tint.copy(isPhotonRing ? _elAccent : _elPrimary).lerp(_elSecondary, inward * 0.6);
+          targetScale = isPhotonRing ? 0.68 : 0.76;
+          stiff = 15;
+          wantTrail = isPhotonRing ? 2.1 : 1.5;
+        }
+      } else if (gesture === 'wings') {
+        // 13. 九天剑翼: Articulated 6-layer flapping Celestial Seraph / Phoenix Sword Wings
+        const side = i % 2 === 0 ? -1 : 1;
+        const halfIdx = Math.floor(i / 2); // 0..239 per wing
+        const layer = halfIdx % 6; // 6 feather tiers
+        const featherIdx = Math.floor(halfIdx / 6); // 0..39 along wingspan
+        const spanU = featherIdx / 39; // 0 (shoulder) .. 1 (wingtip)
+
+        // Traveling aerodynamic wing-flap wave
+        const flap = Math.sin(t * 3.1 - spanU * 1.55);
+        const spanX = side * (0.65 + spanU * 6.8) * fScale;
+        const archY = (Math.sin(spanU * Math.PI * 0.78) * 3.1 - layer * 0.52 - spanU * 0.7 + flap * spanU * 1.45) * fScale;
+        const sweepZ = (-0.5 - Math.pow(spanU, 1.4) * 1.8 + flap * spanU * 1.3 - layer * 0.12) * fScale;
+
+        _p.set(spanX, archY, sweepZ).applyQuaternion(_tiltQ);
+        _target.copy(sim.anchor).add(_p);
+
+        // Feathers fan outward and downward gracefully
+        _dir
+          .set(side * (0.45 + spanU * 0.65), -0.85 + spanU * 0.25 + flap * 0.22, -0.25 + flap * 0.25)
+          .normalize()
+          .applyQuaternion(_tiltQ);
+        _tint.copy(layer === 0 ? _elAccent : layer < 3 ? _elPrimary : _elSecondary);
+        targetScale = (0.68 + layer * 0.08 + spanU * 0.18);
+        stiff = 14;
+        wantTrail = 0.95;
+      } else if (gesture === 'prison') {
+        // 14. 八卦囚笼: Rotating 8-Pillar Octagonal Sword Prison with inward execution crowns
+        const cageR = 3.5 * fScale;
+        if (i < 320) {
+          // 8 vertical spinning trigram bars (40 swords per pillar)
+          const pillar = i % 8;
+          const idxInPillar = Math.floor(i / 8); // 0..39
+          const hU = idxInPillar / 39 - 0.5; // -0.5..0.5
+          const octAng = (pillar / 8) * Math.PI * 2 + t * 0.45;
+          const barWave = Math.sin(t * 3 + hU * 6 + pillar) * 0.12;
+          _target.set(
+            sim.anchor.x + Math.cos(octAng) * (cageR + barWave),
+            sim.anchor.y + hU * 6.4 * fScale,
+            sim.anchor.z + Math.sin(octAng) * (cageR + barWave)
+          );
+          _dir.set(0, pillar % 2 === 0 ? 1 : -1, 0);
+          _tint.copy(pillar % 2 === 0 ? _elPrimary : _elAccent);
+          targetScale = 0.76;
+          stiff = 14;
+          wantTrail = 0.85;
+        } else {
+          // Top & bottom octagonal crowns pointing blades dead-center at trapped target
+          const crownTop = i % 2 === 0 ? 1 : -1;
+          const idxC = Math.floor((i - 320) / 2); // 0..79
+          const ang = (idxC / 80) * Math.PI * 2 - t * 0.85 * crownTop;
+          const crR = cageR * 0.92;
+          const cy = sim.anchor.y + crownTop * 3.3 * fScale;
+          _target.set(sim.anchor.x + Math.cos(ang) * crR, cy, sim.anchor.z + Math.sin(ang) * crR);
+          _dir.copy(sim.anchor).sub(_target).normalize();
+          _tint.copy(_elAccent);
+          targetScale = 0.82;
+          stiff = 15;
+          wantTrail = 1.1;
+        }
+      } else if (gesture === 'crossslash') {
+        // 15. 十方俱灭: Giant blazing 3D X-shaped twin crescent slash waves
+        const slashId = i % 2 === 0 ? 1 : -1;
+        const idxS = Math.floor(i / 2); // 0..239 per crescent
+        const u = (idxS / 239) * 2 - 1; // -1..1 along crescent arc
+        const thickness = ((idxS % 5) - 2) * 0.16 * fScale;
+
+        const tiltAngle = slashId * 0.74 + handTilt.roll * 0.5;
+        const arcR = 6.4 * fScale;
+        const theta = u * 1.18; // wide crescent arc
+        // Crescent curves forward in Z and outward in X/Y
+        const lx = Math.sin(theta) * arcR;
+        const ly = thickness + Math.cos(theta * 2) * 0.18;
+        const lz = (Math.cos(theta) - 0.65) * 3.2 * fScale + Math.sin(t * 6 + u * 4) * 0.22;
+
+        const ca = Math.cos(tiltAngle), sa = Math.sin(tiltAngle);
+        const rx = lx * ca - ly * sa;
+        const ry = lx * sa + ly * ca;
+
+        _target.set(sim.anchor.x + rx, sim.anchor.y + ry, sim.anchor.z + lz);
+        // Blades point fiercely outward along the crescent slash edge
+        _dir.set(Math.sin(theta) * ca, Math.sin(theta) * sa, 0.75).normalize();
+        _tint.copy(Math.abs(u) < 0.35 ? _elAccent : slashId > 0 ? _elPrimary : _elSecondary);
+        targetScale = (1.05 - Math.abs(u) * 0.32) * fScale;
+        stiff = 18;
+        wantTrail = 2.3;
       } else {
-        // 10. 剑域爆发 (burst): 0.5s tight charge -> massive rotating golden storm
-        if (te < 0.5) {
-          const charge = 1 - te / 0.5;
-          const R = (0.65 + charge * 1.8) * fScale;
-          const spin = m.lon + t * 8.0;
+        // 16. 万剑仙域 (burst): 0.45s dimensional implosion -> 3-tier Pocket-Dimension Sword Cathedral
+        if (te < 0.45) {
+          const charge = 1 - te / 0.45;
+          const R = (0.45 + charge * 1.95) * fScale;
+          const spin = m.lon + t * 11.0;
           const cl = Math.cos(m.lat);
           _target.set(
             sim.anchor.x + cl * Math.cos(spin) * R,
@@ -542,25 +784,65 @@ export function SwordSwarm() {
           );
           _dir.copy(_target).sub(sim.anchor).normalize().negate();
           _tint.copy(_elAccent);
-          targetScale = 0.65;
-          stiff = 20;
-          wantTrail = 0.9;
+          targetScale = 0.62;
+          stiff = 22;
+          wantTrail = 1.1;
         } else {
-          const expT = te - 0.5;
-          const expand = Math.min(1, expT * 1.9);
-          const stormR = (1.5 + m.streamT * 9.5) * expand * fScale;
-          const ang = m.phase * 4.0 + t * (1.8 - m.streamT * 0.9);
-          const hOsc = Math.sin(t * 2.2 + m.phase) * 3.8 * expand;
-          _target.set(
-            sim.anchor.x * 0.4 + Math.cos(ang) * stormR,
-            sim.anchor.y * 0.4 + hOsc,
-            sim.anchor.z * 0.4 + Math.sin(ang) * stormR * 0.72
-          );
-          _dir.set(-Math.sin(ang), 0.18 * Math.cos(t + m.phase), Math.cos(ang)).normalize();
-          _tint.copy(m.rand > 0.4 ? _elAccent : _elPrimary);
-          targetScale = 0.85 + (1 - m.streamT) * 0.3;
-          stiff = 14;
-          wantTrail = 2.0;
+          const expT = te - 0.45;
+          const expand = Math.min(1, expT * 2.1);
+          if (i < 160) {
+            // Tier 1: Colossal Ancient Sword Monoliths ringing the dimensional horizon
+            const idxM = i / 160;
+            const ang = idxM * Math.PI * 2 + t * 0.09;
+            const rad = (8.8 + (i % 4) * 1.85) * expand * fScale;
+            const bob = Math.sin(t * 1.5 + m.phase) * 0.55;
+            const baseH = -2.6 + (i % 5) * 1.65 + bob;
+            _target.set(
+              sim.anchor.x * 0.25 + Math.cos(ang) * rad,
+              baseH * expand,
+              sim.anchor.z * 0.25 + Math.sin(ang) * rad - 2.5
+            );
+            // Alternate sky-piercing monoliths and abyss-pointing execution pillars
+            _dir.set(0, i % 3 === 0 ? -1 : 1, 0);
+            _tint.copy(i % 3 === 0 ? _elAccent : _elPrimary);
+            targetScale = (1.65 + m.rand * 0.85) * expand;
+            stiff = 12;
+            wantTrail = 2.4;
+          } else if (i < 340) {
+            // Tier 2: High-velocity inclined Astral Comet Belts streaking across the vault
+            const belt = i % 3;
+            const beltTilt = (belt - 1) * 0.62;
+            const orbitR = (5.6 + (i % 5) * 1.15) * expand * fScale;
+            const spd = (belt === 1 ? -1 : 1) * (1.55 + m.rand * 0.45);
+            const ang = m.lon * 2.0 + t * spd;
+            const ox = Math.cos(ang) * orbitR;
+            const oz = Math.sin(ang) * orbitR;
+            const oy = Math.sin(ang) * Math.sin(beltTilt) * orbitR * 0.72;
+            _target.set(sim.anchor.x * 0.35 + ox, sim.anchor.y * 0.35 + oy, sim.anchor.z * 0.35 + oz - 1.5);
+            _dir
+              .set(-Math.sin(ang) * spd, Math.cos(ang) * Math.sin(beltTilt) * 0.72 * spd, Math.cos(ang) * spd)
+              .normalize();
+            bank = beltTilt * 0.8;
+            _tint.copy(belt === 0 ? _elAccent : belt === 1 ? _elPrimary : _elSecondary);
+            targetScale = 0.88;
+            stiff = 15;
+            wantTrail = 3.1;
+          } else {
+            // Tier 3: Sovereign Immortal Halo tightly tracking your hands inside the Domain
+            const idxH = i - 340; // 0..139
+            const inner = idxH < 56;
+            const countInRing = inner ? 56 : 84;
+            const localIdx = inner ? idxH : idxH - 56;
+            const ang = (localIdx / countInRing) * Math.PI * 2 + t * (inner ? -1.1 : 0.75);
+            const haloR = (inner ? 1.85 : 3.25) * expand * fScale;
+            _p.set(Math.cos(ang) * haloR, Math.sin(ang) * haloR, inner ? 0.3 : -0.35).applyQuaternion(_tiltQ);
+            _target.copy(sim.anchor).add(_p);
+            _dir.set(Math.cos(ang), Math.sin(ang), 0.15).normalize().applyQuaternion(_tiltQ);
+            _tint.copy(inner ? _elAccent : _elPrimary);
+            targetScale = inner ? 0.78 : 0.92;
+            stiff = 18;
+            wantTrail = 1.6;
+          }
         }
       }
 
@@ -610,7 +892,8 @@ export function SwordSwarm() {
       guard[i3] += (_elAccent.r - guard[i3]) * colorK;
       guard[i3 + 1] += (_elAccent.g - guard[i3 + 1]) * colorK;
       guard[i3 + 2] += (_elAccent.b - guard[i3 + 2]) * colorK;
-      glow[i] = 1 + Math.min(1, sp / 22) * 0.9 + shockPulse * 0.7;
+      const domainOverdrive = gesture === 'burst' ? 0.38 : 0;
+      glow[i] = 1 + Math.min(1, sp / 22) * 0.9 + shockPulse * 0.7 + domainOverdrive;
 
       // ---- Light trails
       if (!verticalWrap && !forwardWrap) {

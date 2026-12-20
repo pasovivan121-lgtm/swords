@@ -78,10 +78,11 @@ export interface HandReading {
   ny: number;
   /** 2D palm length (wrist → middle MCP) used as a depth proxy. */
   palmSize: number;
-  /** Palm tilt for directional formations (wall / drill). */
+  /** Palm tilt for directional formations (wall / drill / colossus). */
   roll: number;
   pitch: number;
   isOpenPalm: boolean;
+  isFist: boolean;
 }
 
 export function readHand(l: NormalizedLandmark[]): HandReading {
@@ -106,6 +107,7 @@ export function readHand(l: NormalizedLandmark[]): HandReading {
   const thumbDy = l[4].y - l[2].y;
   const thumbLen = Math.max(Math.hypot(thumbDx, thumbDy), 1e-4);
   const thumbPointingDown = thumbDy / thumbLen > 0.48;
+  const thumbPointingUp = thumbDy / thumbLen < -0.45;
 
   let gesture: Gesture | null = null;
   let action: 'elementShift' | null = null;
@@ -114,41 +116,55 @@ export function readHand(l: NormalizedLandmark[]): HandReading {
   if (okDist < palmW * 0.44 && mE && rE && pE) {
     action = 'elementShift';
   }
-  // 2. Rock / "I Love You" Sign (Index + Pinky extended, Middle + Ring curled) -> Ascension
+  // 2. Pinch Sign (Thumb + Index pinched together, Middle + Ring + Pinky curled) -> Void Singularity Black Hole
+  else if (okDist < palmW * 0.46 && mC && rC && pC) {
+    gesture = 'blackhole';
+  }
+  // 3. Shaka / Call-Me Sign (Thumb + Pinky extended, Index + Middle + Ring curled) -> Yin-Yang Twin Dragons
+  else if (thumbExt && pE && iC && mC && rC) {
+    gesture = 'twindragon';
+  }
+  // 4. Rock / "I Love You" Sign (Index + Pinky extended, Middle + Ring curled) -> Myriad Ascension
   else if (iE && pE && mC && rC) {
     gesture = 'ascension';
   }
-  // 3. Thumbs Down (Thumb extended downward, all 4 fingers curled) -> Meteor Rain
+  // 5. Lone Pinky (Pinky only extended) -> Celestial Seraph Sword Wings
+  else if (!thumbExt && pE && iC && mC && rC) {
+    gesture = 'wings';
+  }
+  // 6. Thumbs Down (Thumb extended downward, all 4 fingers curled) -> Meteor Rain
   else if (thumbExt && thumbPointingDown && iC && mC && rC && pC) {
     gesture = 'meteor';
   }
-  // 4. Finger Gun (Thumb + Index extended, Middle + Ring + Pinky curled) -> Rapid-Fire Barrage
-  else if (thumbExt && !thumbPointingDown && iE && mC && rC && pC) {
+  // 7. Thumbs Up (Thumb extended upward, all 4 fingers curled) -> Colossal Heaven-Cleaver
+  else if (thumbExt && thumbPointingUp && iC && mC && rC && pC) {
+    gesture = 'colossus';
+  }
+  // 8. Finger Gun (Thumb + Index extended, Middle + Ring + Pinky curled) -> Rapid-Fire Barrage
+  else if (thumbExt && iE && mC && rC && pC) {
     gesture = 'barrage';
   }
-  // 5. Index Finger Only (Index extended, Thumb + Middle + Ring + Pinky curled) -> Piercing Drill
+  // 9. Index Finger Only (Index extended, Thumb + Middle + Ring + Pinky curled) -> Piercing Drill
   else if (!thumbExt && iE && mC && rC && pC) {
     gesture = 'drill';
   }
-  // 6. Two-Finger Sword Sign (Index + Middle extended, Ring + Pinky curled) -> Sword Flight
+  // 10. Two-Finger Sword Sign (Index + Middle extended, Ring + Pinky curled) -> Sword Flight
   else if (iE && mE && rC && pC) {
     gesture = 'flight';
   }
-  // 7. Three Fingers (Index + Middle + Ring extended, Pinky curled) -> Triple Vortex
+  // 11. Three Fingers (Index + Middle + Ring extended, Pinky curled) -> Triple Vortex
   else if (iE && mE && rE && pC) {
     gesture = 'vortex';
   }
-  // 8. Four Fingers (4 fingers up, thumb tucked) -> Great Sword Wall
+  // 12. Four Fingers (4 fingers up, thumb tucked) -> Great Sword Wall
   else if (iE && mE && rE && pE && thumbTuck) {
     gesture = 'wall';
   }
-  // 9. Open Palm (all 5 fingers spread) -> Lotus Shield
-  else if (iE && mE && rE && pE && thumbExt) {
-    gesture = 'lotus';
-  } else if (iE && mE && rE && pE) {
+  // 13. Open Palm (all 5 fingers spread) -> Lotus Shield
+  else if (iE && mE && rE && pE) {
     gesture = 'lotus';
   }
-  // 10. Closed Fist (all 4 main fingers curled) -> Sword Sphere
+  // 14. Closed Fist (all 4 main fingers curled) -> Sword Sphere
   else if (iC && mC && rC && pC) {
     gesture = 'sphere';
   }
@@ -158,6 +174,9 @@ export function readHand(l: NormalizedLandmark[]): HandReading {
   if (gesture === 'flight' || gesture === 'drill' || gesture === 'barrage') {
     x = l[8].x;
     y = l[8].y;
+  } else if (gesture === 'blackhole') {
+    x = (l[4].x + l[8].x) * 0.5;
+    y = (l[4].y + l[8].y) * 0.5;
   } else {
     x = (l[0].x + l[5].x + l[9].x + l[13].x + l[17].x) / 5;
     y = (l[0].y + l[5].y + l[9].y + l[13].y + l[17].y) / 5;
@@ -177,6 +196,8 @@ export function readHand(l: NormalizedLandmark[]): HandReading {
   const upLen = Math.max(Math.hypot(midKx - (1 - l[0].x), -(midKy - l[0].y)), 0.02);
   const pitch = Math.max(-1.0, Math.min(1.0, Math.atan2(-(midKz - (l[0].z ?? 0)), upLen) * 1.3));
 
+  const isFist = iC && mC && rC && pC && !thumbPointingUp && !thumbPointingDown;
+
   return {
     gesture,
     action,
@@ -186,11 +207,12 @@ export function readHand(l: NormalizedLandmark[]): HandReading {
     roll,
     pitch,
     isOpenPalm: iE && mE && rE && pE,
+    isFist,
   };
 }
 
 export interface TwoHandReading {
-  isPrayerSeal: boolean;
+  twoGesture: Gesture | null;
   scaleFactor: number | null;
   midNx: number;
   midNy: number;
@@ -198,9 +220,11 @@ export interface TwoHandReading {
 }
 
 /**
- * Evaluates two-hand techniques:
- * - Prayer / Clap Seal: both palm centers close together -> Ultimate Domain Burst
- * - Pull Apart: two open palms separated -> Scale Control
+ * Evaluates two-hand immortal techniques:
+ * - Prayer / Clap Seal (Both palms close together): Ultimate Domain Burst
+ * - Dual Fists (Two fists apart): Eight-Trigram Sword Prison
+ * - Dual Sword Signs (Two 2-finger sword signs): Cross-Slash Annihilation
+ * - Two Open Palms Apart: Scale Control
  */
 export function readTwoHands(h1: NormalizedLandmark[], h2: NormalizedLandmark[]): TwoHandReading {
   const r1 = readHand(h1);
@@ -210,11 +234,20 @@ export function readTwoHands(h1: NormalizedLandmark[], h2: NormalizedLandmark[])
   const midNy = (r1.ny + r2.ny) * 0.5;
   const midPalmSize = (r1.palmSize + r2.palmSize) * 0.5;
 
-  const isPrayerSeal = dist < 0.21;
-  const scaleFactor =
-    !isPrayerSeal && r1.isOpenPalm && r2.isOpenPalm
-      ? Math.max(0.55, Math.min(2.05, dist * 2.4))
-      : null;
+  if (dist < 0.2) {
+    return { twoGesture: 'burst', scaleFactor: null, midNx, midNy, midPalmSize };
+  }
 
-  return { isPrayerSeal, scaleFactor, midNx, midNy, midPalmSize };
+  if (r1.gesture === 'flight' && r2.gesture === 'flight') {
+    return { twoGesture: 'crossslash', scaleFactor: null, midNx, midNy, midPalmSize };
+  }
+
+  if (r1.isFist && r2.isFist && dist >= 0.18) {
+    return { twoGesture: 'prison', scaleFactor: null, midNx, midNy, midPalmSize };
+  }
+
+  const scaleFactor =
+    r1.isOpenPalm && r2.isOpenPalm ? Math.max(0.55, Math.min(2.15, dist * 2.4)) : null;
+
+  return { twoGesture: null, scaleFactor, midNx, midNy, midPalmSize };
 }

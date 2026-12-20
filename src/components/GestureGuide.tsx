@@ -19,9 +19,15 @@ const GUIDE_ITEMS: Array<{
   { icon: '🕒', zh: '三才剑阵', en: 'Triple Vortex', sign: '3 Fingers (Index–Ring)', keyHint: '7', gesture: 'vortex' },
   { icon: '🖖', zh: '剑墙御敌', en: 'Great Sword Wall', sign: '4 Fingers (Thumb tucked)', keyHint: '8', gesture: 'wall' },
   { icon: '👎', zh: '天剑坠落', en: 'Meteor Rain', sign: 'Thumbs Down', keyHint: '9', gesture: 'meteor' },
-  { icon: '🙏', zh: '剑域爆发', en: 'Domain Burst', sign: '2-Hand Prayer / Clap', keyHint: '0', gesture: 'burst' },
-  { icon: '👌', zh: '元素切换', en: 'Elemental Shift', sign: 'OK Sign (1.5s CD)', keyHint: 'E', action: 'element' },
-  { icon: '👐', zh: '剑域展开', en: 'Scale Control', sign: '2 Open Palms Apart' },
+  { icon: '🙏', zh: '万剑仙域', en: 'Dimensional Domain', sign: 'Hold 2-Hand Prayer (stop → normal)', keyHint: '0', gesture: 'burst' },
+  { icon: '👍', zh: '巨剑天罚', en: 'Heaven-Cleaver', sign: 'Thumbs Up', keyHint: 'Q', gesture: 'colossus' },
+  { icon: '🤙', zh: '阴阳双龙', en: 'Twin Dragons', sign: 'Shaka (Thumb + Pinky)', keyHint: 'W', gesture: 'twindragon' },
+  { icon: '🤏', zh: '虚空黑洞', en: 'Void Singularity', sign: 'Pinch (Thumb+Index, 3 curled)', keyHint: 'R', gesture: 'blackhole' },
+  { icon: '🪽', zh: '九天剑翼', en: 'Celestial Wings', sign: 'Pinky Finger Only', keyHint: 'T', gesture: 'wings' },
+  { icon: '⛓️', zh: '八卦囚笼', en: 'Trigram Prison', sign: '2-Hand Dual Fists', keyHint: 'Y', gesture: 'prison' },
+  { icon: '⚔️', zh: '十方俱灭', en: 'Cross Annihilation', sign: '2-Hand Sword Signs (✌️+✌️)', keyHint: 'U', gesture: 'crossslash' },
+  { icon: '👌', zh: '元素切换', en: '6-Element Shift', sign: 'OK Sign (3 fingers up)', keyHint: 'E', action: 'element' },
+  { icon: '👐', zh: '剑域展开', en: 'Scale Control', sign: '2 Open Palms Apart', keyHint: '±' },
 ];
 
 export function GestureGuide() {
@@ -40,20 +46,20 @@ export function GestureGuide() {
         onClick={() => setOpen((o) => !o)}
         style={{ ['--accent' as string]: pal.primary }}
       >
-        <span>Gestures ({open ? '×' : '?'})</span>
+        <span>Powers &amp; Gestures ({open ? '×' : '18'})</span>
       </button>
 
       {open && (
         <div className="guide-panel" style={{ ['--accent' as string]: pal.primary }}>
           <div className="guide-head">
-            <span>Hand Signs &amp; Techniques</span>
+            <span>18 Immortal Techniques</span>
             <span className="guide-el" style={{ color: pal.primary }}>
               {pal.zh} · {pal.name}
             </span>
           </div>
           <div className="guide-list">
             {GUIDE_ITEMS.map((item) => {
-              const isActive = item.gesture && item.gesture === activeGesture;
+              const isActive = Boolean(item.gesture && item.gesture === activeGesture);
               const clickable = Boolean(item.gesture || item.action);
               return (
                 <button
@@ -62,8 +68,14 @@ export function GestureGuide() {
                   disabled={!clickable}
                   className={`guide-row ${isActive ? 'active' : ''}`}
                   onClick={() => {
-                    if (item.gesture) setGesture(item.gesture);
-                    else if (item.action === 'element') cycleElement();
+                    if (item.gesture === 'burst') {
+                      if (activeGesture === 'burst') useHandStore.getState().exitDomain();
+                      else useHandStore.getState().enterDomain('key');
+                    } else if (item.gesture) {
+                      setGesture(item.gesture);
+                    } else if (item.action === 'element') {
+                      cycleElement();
+                    }
                   }}
                 >
                   <span className="guide-icon">{item.icon}</span>

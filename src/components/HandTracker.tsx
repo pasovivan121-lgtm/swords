@@ -11,6 +11,7 @@ const MODEL_URL =
 
 const DETECT_INTERVAL_MS = 33; // ~30 FPS cap so MediaPipe doesn't fight Three.js + Bloom
 const GESTURE_DEBOUNCE_MS = 120;
+const DOMAIN_RELEASE_GRACE_MS = 280; // Auto-collapse Domain back to normal ~0.28s after stopping the Prayer sign
 const ELEMENT_COOLDOWN_MS = 1500;
 const GRACE_PERIOD_MS = 2500; // Long coasting lock so fast arm swings never drop
 const EDGE_GAIN = 1.35;
@@ -151,6 +152,8 @@ export function HandTracker() {
     let lastTimestamp = 0;
     let pending: Gesture | null = null;
     let pendingSince = 0;
+    let prayerStartAt = 0;
+    let lastPrayerSeenAt = -10000;
     let lastElementShift = -10000;
     let lastStatus = '';
 
@@ -261,15 +264,26 @@ export function HandTracker() {
             let roll = 0;
             let pitch = 0;
 
+            let sawPrayerThisFrame = false;
+
             if (hands.length >= 2) {
               const two = readTwoHands(hands[0], hands[1]);
               targetNx = two.midNx;
               targetNy = two.midNy;
               palmSize = two.midPalmSize;
 
-              if (two.isPrayerSeal) {
-                commitGesture('burst', now);
+              if (two.twoGesture === 'burst') {
+                sawPrayerThisFrame = true;
+                lastPrayerSeenAt = now;
+                if (prayerStartAt === 0) prayerStartAt = now;
+                if (now - prayerStartAt >= GESTURE_DEBOUNCE_MS) {
+                  store().enterDomain('hand');
+                }
                 updateStatus(GESTURE_LABELS.burst.zh);
+                pending = null;
+              } else if (two.twoGesture) {
+                commitGesture(two.twoGesture, now);
+                updateStatus(GESTURE_LABELS[two.twoGesture].zh);
               } else if (two.scaleFactor !== null) {
                 store().setFormationScale(two.scaleFactor);
                 updateStatus(`剑域展开 ${two.scaleFactor.toFixed(1)}×`);
@@ -307,6 +321,18 @@ export function HandTracker() {
               }
             }
 
+            if (!sawPrayerThisFrame) {
+              prayerStartAt = 0;
+              const cur = store();
+              if (
+                cur.gesture === 'burst' &&
+                cur.domainSource === 'hand' &&
+                now - lastPrayerSeenAt >= DOMAIN_RELEASE_GRACE_MS
+              ) {
+                cur.exitDomain();
+              }
+            }
+
             const nx = Math.min(1, Math.max(0, 0.5 + (targetNx - 0.5) * EDGE_GAIN));
             const ny = Math.min(1, Math.max(0, 0.5 + (targetNy - 0.5) * EDGE_GAIN));
             screenToWorld(nx, ny, world);
@@ -337,6 +363,16 @@ export function HandTracker() {
               if (ctx) drawHandOverlay(ctx, hands, canvas.width, canvas.height);
             }
           } else {
+            // If user drops both hands out of frame while holding Domain via hand, collapse Domain back to normal
+            prayerStartAt = 0;
+            if (
+              store().gesture === 'burst' &&
+              store().domainSource === 'hand' &&
+              now - lastPrayerSeenAt >= DOMAIN_RELEASE_GRACE_MS
+            ) {
+              store().exitDomain();
+            }
+
             // Grace period: hold last valid targetPos & gesture alive without drifting off-screen
             const missedMs = now - lastSeenAt;
             if (hasVelocitySeed && missedMs < GRACE_PERIOD_MS) {
