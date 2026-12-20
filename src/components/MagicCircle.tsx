@@ -1,7 +1,7 @@
 import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { useHandStore } from '../store/handStore';
+import { ELEMENT_PALETTES, useHandStore } from '../store/handStore';
 import { halfHeightAt } from '../config';
 
 const vertexShader = /* glsl */ `
@@ -15,6 +15,7 @@ const vertexShader = /* glsl */ `
 const fragmentShader = /* glsl */ `
   uniform float uTime;
   uniform float uOpacity;
+  uniform vec3 uColor;
   varying vec2 vUv;
   #define PI 3.14159265359
 
@@ -48,7 +49,6 @@ const fragmentShader = /* glsl */ `
     m += ring(r, 0.75, 0.012) * 1.2;
     m += runes(pr2, r, 0.60, 0.70, 24.0, 0.0) * 0.8;
     m += ring(r, 0.57, 0.010);
-    // rotating octagram
     float a = atan(pr.y, pr.x);
     float oct = cos(PI / 8.0) / cos(mod(a, PI / 4.0) - PI / 8.0);
     m += ring(r, 0.52 * oct, 0.008) * 0.9;
@@ -57,48 +57,75 @@ const fragmentShader = /* glsl */ `
     float oct2 = cos(PI / 8.0) / cos(mod(a2, PI / 4.0) - PI / 8.0);
     m += ring(r, 0.52 * oct2, 0.008) * 0.9;
     m += ring(r, 0.30, 0.012) * 1.1;
-    // spokes
     m += pow(max(abs(cos(a * 6.0)), 1e-4), 40.0) * smoothstep(0.3, 0.4, r) * smoothstep(0.75, 0.6, r) * 0.6;
 
     float halo = exp(-pow((r - 0.85) * 5.0, 2.0)) * 0.35;
     float core = exp(-r * r * 9.0) * 0.35;
 
-    vec3 gold = vec3(1.0, 0.62, 0.18);
-    vec3 hot = vec3(1.0, 0.9, 0.6);
-    vec3 col = mix(gold, hot, clamp(m * 0.35, 0.0, 1.0)) * (m * 1.25 + halo + core);
+    vec3 hot = mix(uColor, vec3(1.0, 0.95, 0.82), 0.75);
+    vec3 col = mix(uColor, hot, clamp(m * 0.35, 0.0, 1.0)) * (m * 1.25 + halo + core);
     float pulse = 0.88 + 0.12 * sin(uTime * 2.6);
     gl_FragColor = vec4(col * pulse * uOpacity, 1.0);
   }
 `;
 
+const _targetColor = new THREE.Color();
+
 /**
- * Horizontal golden halo hovering near the top of the screen during 万剑归宗.
- * Seen from below in perspective it reads as a wide glowing ellipse.
+ * Horizontal golden/elemental halo hovering near the top during 万剑归宗,
+ * or expanding full-screen in front of the camera during 剑域爆发 (burst).
  */
 export function MagicCircle() {
   const meshRef = useRef<THREE.Mesh>(null);
   const opacityRef = useRef(0);
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uOpacity: { value: 0 } }), []);
+  const rotRef = useRef(-Math.PI / 2);
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uColor: { value: new THREE.Color(1.0, 0.62, 0.18) },
+    }),
+    []
+  );
   const baseY = halfHeightAt(0) * 0.7;
 
   useFrame((state, delta) => {
     const mesh = meshRef.current;
     if (!mesh) return;
     const dt = Math.min(delta, 1 / 30);
-    const { gesture, targetPos } = useHandStore.getState();
+    const { gesture, element, targetPos, formationScale } = useHandStore.getState();
 
-    const target = gesture === 'ascension' ? 1 : 0;
-    opacityRef.current += (target - opacityRef.current) * (1 - Math.exp(-dt * (target ? 2.5 : 5)));
+    const isBurst = gesture === 'burst';
+    const isActive = gesture === 'ascension' || isBurst;
+    const target = isActive ? 1 : 0;
+    opacityRef.current += (target - opacityRef.current) * (1 - Math.exp(-dt * (target ? 3.0 : 5.5)));
     uniforms.uTime.value = state.clock.elapsedTime;
     uniforms.uOpacity.value = opacityRef.current;
 
+    const [r, g, b] = ELEMENT_PALETTES[element].ring;
+    _targetColor.setRGB(r, g, b);
+    uniforms.uColor.value.lerp(_targetColor, 1 - Math.exp(-dt * 5.0));
+
     mesh.visible = opacityRef.current > 0.005;
-    const follow = 1 - Math.exp(-dt * 6);
-    mesh.position.x += (targetPos.x * 0.6 - mesh.position.x) * follow;
-    mesh.position.y += (baseY + targetPos.y * 0.12 - mesh.position.y) * follow;
-    mesh.position.z += (targetPos.z * 0.5 - mesh.position.z) * follow;
-    const s = 0.75 + opacityRef.current * 0.25;
-    mesh.scale.setScalar(s);
+    const follow = 1 - Math.exp(-dt * 6.5);
+
+    if (isBurst) {
+      // Face camera as a massive full-screen rotating magic circle during Domain Burst
+      rotRef.current += (0 - rotRef.current) * follow;
+      mesh.position.x += (targetPos.x * 0.35 - mesh.position.x) * follow;
+      mesh.position.y += (targetPos.y * 0.35 - mesh.position.y) * follow;
+      mesh.position.z += (-3.0 - mesh.position.z) * follow;
+      const s = (0.95 + opacityRef.current * 0.65) * formationScale;
+      mesh.scale.setScalar(s);
+    } else {
+      rotRef.current += (-Math.PI / 2 - rotRef.current) * follow;
+      mesh.position.x += (targetPos.x * 0.6 - mesh.position.x) * follow;
+      mesh.position.y += (baseY + targetPos.y * 0.12 - mesh.position.y) * follow;
+      mesh.position.z += (targetPos.z * 0.5 - mesh.position.z) * follow;
+      const s = (0.75 + opacityRef.current * 0.25) * formationScale;
+      mesh.scale.setScalar(s);
+    }
+    mesh.rotation.x = rotRef.current;
   });
 
   return (
